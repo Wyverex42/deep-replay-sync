@@ -6,7 +6,8 @@
 /// The label sits at a fixed position a little left of "now" and advances in seconds, so it is the replay time
 /// minus a constant which depends on the zoom (3.8 s at the zoom it was measured at), rounded down.
 ///
-/// - The label itself is a lower bound as long as it is under played data.
+/// - Nothing is known before the offset: whether a label has been played can not be told from a layout which
+///   differs per user (panes, indicators), so until the next minute change only the minute clock counts.
 /// - At a minute change the replay is exactly at hh:mm:00, which gives the constant: offset = minute - label. The
 ///   label was rounded down by up to one step, so label + offset - step is never ahead of the replay.
 /// - After a zoom, a resize or a move the offset restarts from the bound known until then, which is safe in the same way.
@@ -134,10 +135,8 @@ sealed class DeepdomScreenTime
             _rolloverMinute = null;
         }
 
-        DateTime bound;
-        if (canCheckView && _offset is { } known) bound = label.AddSeconds(known - Step);
-        else if (axis.BehindDataEnd) bound = label;
-        else return null;
+        if (!canCheckView || _offset is not { } known) return null;
+        var bound = label.AddSeconds(known - Step);
 
         // It can not be past the minute which Deepdom shows
         if (bound >= minute.AddSeconds(62)) return null;
@@ -156,7 +155,7 @@ sealed class DeepdomScreenTime
     static double SecondsPerPixel(AxisReading a) => a.Spacing > 0 ? (double)a.StepSeconds / a.Spacing : 0;
 
     static bool ViewChanged(AxisReading a, AxisReading b) =>
-        Math.Abs(a.Right - b.Right) > ViewTolerance
+        Math.Abs(a.Center - b.Center) > ViewTolerance
         || Math.Abs(a.Spacing - b.Spacing) > SpacingTolerance
         || Math.Abs(a.StepSeconds - b.StepSeconds) > 1;
 

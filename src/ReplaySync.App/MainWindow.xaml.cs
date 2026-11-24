@@ -68,8 +68,8 @@ public partial class MainWindow : Window
             ? new(Level.Danger, "Not updating", "A window is not answering. Pause Deepchart by hand if in doubt.")
             : Banner.For(s));
         ShowGap(s, live: !stale && !working && !s.ChartReset);
-        ShowApp(s.Dom, DomTime, DomState);
-        ShowApp(s.Chart, ChartTime, ChartState);
+        ShowApp(s.Dom, DomTime, DomState, s.DomSecondsWaiting);
+        ShowApp(s.Chart, ChartTime, ChartState, false);
         if (s.ChartReset && !_runner.CleanStarting)
         {
             ChartTime.Text = None;
@@ -150,7 +150,7 @@ public partial class MainWindow : Window
         };
     }
 
-    void ShowApp(AppSnapshot app, System.Windows.Controls.TextBlock time, System.Windows.Controls.TextBlock state)
+    void ShowApp(AppSnapshot app, System.Windows.Controls.TextBlock time, System.Windows.Controls.TextBlock state, bool secondsWaiting)
     {
         if (_runner.CleanStarting)
         {
@@ -168,7 +168,7 @@ public partial class MainWindow : Window
             : !app.Responding ? "Not responding"
             : app.Reading is not { } r ? "Connected"
             : r.Minute is null ? $"Can not read the date \"{r.Text}\""
-            : $"{(r.Playing ? "Playing" : "Paused")}, x{r.Speed}, rate {app.Rate:0.00} {(app.RateMeasured ? "measured" : "assumed")}, {(app.ToTheSecond ? "reading seconds" : "minute clock only")}";
+            : $"{(r.Playing ? "Playing" : "Paused")}, x{r.Speed}, rate {app.Rate:0.00} {(app.RateMeasured ? "measured" : "assumed")}, {(app.ToTheSecond ? "reading seconds" : secondsWaiting ? "seconds from the next minute" : "minute clock only")}";
     }
 
     void ShowStats(SyncSnapshot s)

@@ -9,47 +9,121 @@ sealed record Seen<T>(T Value, double FrameAt);
 /// Reads the clocks which the two apps draw with seconds, on a thread of its own so a slow read can not delay a
 /// pause. Only looks at pixels: the chart and DOM windows have order buttons and never get input, focus or messages.
 /// </summary>
+///
+/// Watchdog: a capture or GPU call can block for good (a deadlock in the capture did, 2026-11-24). When the reading
+/// thread has not finished a poll for StuckAfter seconds, its readings are no longer given out (the minute clocks
+/// take over) and a new reading thread is started; the stuck one is left behind.
+/// </summary>
 sealed class ScreenClocks : IDisposable
 {
     const int PollMs = 200;
+    const double StuckAfter = 5, RestartEvery = 30;
 
-    readonly Watched<AxisReading> _dom;
-    readonly Watched<int> _chart;
-    readonly ManualResetEvent _stop = new(false);
-    readonly Thread _thread;
+    readonly string _chartProcess, _domProcess;
+    readonly Action<string> _log;
+    readonly object _lock = new();
+    Worker? _worker;
+    double _restartedAt = double.NegativeInfinity;
+    bool _stuckReported;
 
     public ScreenClocks(string chartProcess, string domProcess, Action<string> log)
     {
-        var axis = new AxisReader();
-        var countdown = new CountdownReader();
-        _dom = new(domProcess, "Deepdom's time axis", AxisReader.Needs, axis.Read, log);
-        _chart = new(chartProcess, "Deepchart's bar countdown", CountdownReader.Needs, countdown.Read, log);
-        _thread = new Thread(Run) { IsBackground = true, Name = "Screen clocks", Priority = ThreadPriority.BelowNormal };
-        _thread.Start();
+        (_chartProcess, _domProcess, _log) = (chartProcess, domProcess, log);
+        _worker = new Worker(chartProcess, domProcess, log);
     }
 
     /// <summary>Null: not readable right now.</summary>
-    public Seen<AxisReading>? Dom => _dom.Latest;
-    public Seen<int>? Chart => _chart.Latest;
+    public Seen<AxisReading>? Dom => Current()?.Dom.Latest;
+    public Seen<int>? Chart => Current()?.Chart.Latest;
 
-    void Run()
+    static double Now => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+
+    /// <summary>The reading thread, or null while it is stuck.</summary>
+    Worker? Current()
     {
-        // Window rectangles in real pixels, as the captured images are
-        Native.SetThreadDpiAwarenessContext(Native.PerMonitorAwareV2);
-        do
+        lock (_lock)
         {
-            _dom.Poll();
-            _chart.Poll();
+            if (_worker is null) return null;
+            double now = Now;
+            if (now - _worker.PolledAt < StuckAfter)
+            {
+                _stuckReported = false;
+                return _worker;
+            }
+            if (now - _restartedAt < RestartEvery)
+            {
+                if (!_stuckReported) _log("The screen clocks are stuck again: using the minute clocks");
+                _stuckReported = true;
+                return null;
+            }
+            _log($"The screen clocks did not answer for {now - _worker.PolledAt:0} s: starting them again");
+            _worker.Abandon();
+            _worker = new Worker(_chartProcess, _domProcess, _log);
+            _restartedAt = now;
+            return _worker;
         }
-        while (!_stop.WaitOne(PollMs));
-        _dom.Dispose();
-        _chart.Dispose();
     }
 
     public void Dispose()
     {
-        _stop.Set();
-        _thread.Join(3000);
+        Worker? worker;
+        lock (_lock)
+        {
+            worker = _worker;
+            _worker = null;
+        }
+        worker?.Stop();
+    }
+
+    /// <summary>The thread which reads both clocks.</summary>
+    sealed class Worker
+    {
+        readonly ManualResetEvent _stop = new(false);
+        readonly Thread _thread;
+        long _polledAt;
+
+        public Watched<AxisReading> Dom { get; }
+        public Watched<int> Chart { get; }
+
+        /// <summary>When the last poll finished (or the thread was started), in Stopwatch seconds.</summary>
+        public double PolledAt => BitConverter.Int64BitsToDouble(Interlocked.Read(ref _polledAt));
+
+        public Worker(string chartProcess, string domProcess, Action<string> log)
+        {
+            var axis = new AxisReader();
+            var countdown = new CountdownReader();
+            Dom = new(domProcess, "Deepdom's time axis", AxisReader.Needs, axis.Read, log);
+            Chart = new(chartProcess, "Deepchart's bar countdown", CountdownReader.Needs, countdown.Read, log);
+            MarkPolled();
+            _thread = new Thread(Run) { IsBackground = true, Name = "Screen clocks", Priority = ThreadPriority.BelowNormal };
+            _thread.Start();
+        }
+
+        void MarkPolled() => Interlocked.Exchange(ref _polledAt, BitConverter.DoubleToInt64Bits(Now));
+
+        void Run()
+        {
+            // Window rectangles in real pixels, as the captured images are
+            Native.SetThreadDpiAwarenessContext(Native.PerMonitorAwareV2);
+            do
+            {
+                Dom.Poll();
+                Chart.Poll();
+                MarkPolled();
+            }
+            while (!_stop.WaitOne(PollMs));
+            Dom.Dispose();
+            Chart.Dispose();
+        }
+
+        /// <summary>Lets a stuck thread end by itself, should its call ever return.</summary>
+        public void Abandon() => _stop.Set();
+
+        public void Stop()
+        {
+            _stop.Set();
+            _thread.Join(3000);
+        }
     }
 
     /// <summary>One app: finds the window which shows its clock and keeps reading it.</summary>

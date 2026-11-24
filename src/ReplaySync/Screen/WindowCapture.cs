@@ -36,17 +36,19 @@ sealed record Frame(byte[] Bgra, int Width, int Height, Point Origin, double At)
 ///
 /// Only the region which is read gets copied back from the GPU: copying whole windows took a quarter of a CPU core
 /// per window.
+///
+/// Everything (frames, pool, device) is used from the one thread which calls TakeNewest. A FrameArrived handler
+/// which disposed old frames on the capture's own thread deadlocked with a copy on the reading thread
+/// (2026-11-24): both screen clocks stopped for good.
 /// </summary>
 sealed class WindowCapture : IDisposable
 {
-    const int MinUpdateMs = 200;
+    const int MinUpdateMs = 200, Buffers = 3, FullPoolWaitMs = 25;
 
-    readonly object _lock = new();
     readonly Gpu _gpu;
     readonly Direct3D11CaptureFramePool _pool;
     readonly GraphicsCaptureSession _session;
 
-    Direct3D11CaptureFrame? _newest;
     byte[] _pixels = [];
     SizeInt32 _size;
     volatile bool _closed;
@@ -55,11 +57,19 @@ sealed class WindowCapture : IDisposable
     {
         var item = CaptureItemFor(window);
         _gpu = new Gpu();
-        item.Closed += (_, _) => _closed = true;
-        _size = item.Size;
-        _pool = Direct3D11CaptureFramePool.CreateFreeThreaded(_gpu.Device, DirectXPixelFormat.B8G8R8A8UIntNormalized, 3, _size);
-        _pool.FrameArrived += OnFrame;
-        _session = _pool.CreateCaptureSession(item);
+        try
+        {
+            item.Closed += (_, _) => _closed = true;
+            _size = item.Size;
+            _pool = Direct3D11CaptureFramePool.CreateFreeThreaded(_gpu.Device, DirectXPixelFormat.B8G8R8A8UIntNormalized, Buffers, _size);
+            _session = _pool.CreateCaptureSession(item);
+        }
+        catch
+        {
+            _pool?.Dispose();
+            _gpu.Dispose();
+            throw;
+        }
         _session.IsCursorCaptureEnabled = false;
         // Windows 10 always draws a yellow border around a captured window; it is not in the image
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348))
@@ -121,28 +131,25 @@ sealed class WindowCapture : IDisposable
         finally { WindowsDeleteString(classId); }
     }
 
-    void OnFrame(Direct3D11CaptureFramePool pool, object _)
-    {
-        lock (_lock)
-        {
-            if (_closed) return;
-            // Keep only the newest, so the pool never runs out and hands out old frames
-            while (pool.TryGetNextFrame() is { } frame)
-            {
-                _newest?.Dispose();
-                _newest = frame;
-            }
-        }
-    }
-
-    /// <summary>The region of the newest image, or null when the window has not changed since the last call.</summary>
+    /// <summary>
+    /// The region of the newest image, or null when the window has not changed since the last call.
+    /// </summary>
     public Frame? TakeNewest(Rectangle region)
     {
-        Direct3D11CaptureFrame? frame;
-        lock (_lock)
+        if (_closed) return null;
+        Direct3D11CaptureFrame? frame = null;
+        // A full pool drops new images, so its newest can be a whole poll old: freed, it gets a new one a frame later
+        for (int round = 0; round < 2; round++)
         {
-            frame = _newest;
-            _newest = null;
+            int taken = 0;
+            while (_pool.TryGetNextFrame() is { } next)
+            {
+                frame?.Dispose();
+                frame = next;
+                taken++;
+            }
+            if (taken < Buffers) break;
+            Thread.Sleep(FullPoolWaitMs);
         }
         if (frame is null) return null;
 
@@ -152,7 +159,7 @@ sealed class WindowCapture : IDisposable
             if (size.Width != _size.Width || size.Height != _size.Height)
             {
                 _size = size;
-                _pool.Recreate(_gpu.Device, DirectXPixelFormat.B8G8R8A8UIntNormalized, 3, size);
+                _pool.Recreate(_gpu.Device, DirectXPixelFormat.B8G8R8A8UIntNormalized, Buffers, size);
                 return null;
             }
             region.Intersect(new Rectangle(0, 0, size.Width, size.Height));
@@ -167,13 +174,7 @@ sealed class WindowCapture : IDisposable
 
     public void Dispose()
     {
-        lock (_lock)
-        {
-            _closed = true;
-            _newest?.Dispose();
-            _newest = null;
-        }
-        _pool.FrameArrived -= OnFrame;
+        _closed = true;
         _session.Dispose();
         _pool.Dispose();
         _gpu.Dispose();

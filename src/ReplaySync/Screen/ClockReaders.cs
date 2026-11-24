@@ -2,18 +2,21 @@ using System.Drawing;
 
 /// <summary>
 /// The right-most time label of Deepdom's axis. StepSeconds and Spacing (to the label left of it) identify the zoom.
-/// BehindDataEnd: the label is under data which was already played, so its time can not be in the future.
+/// Only the label row is looked at: what is drawn above it (panes, indicators) depends on the user's layout.
+///
+/// Zoomed far in the labels show fractions (09:52:19, 09:52:24.75, 09:52:30.5): the whole second is read, rounded
+/// down like every label, and the labels are placed by their centre, which is their tick whatever their width.
 /// </summary>
-readonly record struct AxisReading(int SecondOfDay, int Right, int StepSeconds, int Spacing, bool BehindDataEnd);
+readonly record struct AxisReading(int SecondOfDay, int Center, int StepSeconds, int Spacing);
 
 /// <summary>Finds and reads Deepdom's time axis: the bottom row of the chart's native child window.</summary>
 sealed class AxisReader
 {
-    // In device independent pixels, measured from the bottom / right of the chart
-    const float RowTop = 14.4f, RowBottom = 1.6f, PriceAxisWidth = 72, DataBand = 13;
-    const float LabelMinWidth = 34, LabelMaxWidth = 56, LabelGap = 5;
+    // In device independent pixels, measured from the bottom of the chart
+    const float RowTop = 14.4f, RowBottom = 1.6f;
+    const float LabelMinWidth = 34, LabelMaxWidth = 72, LabelGap = 5; // 59 wide with two decimals
+    const float PointTop = 0.6f, PointMaxWidth = 0.4f; // of the text's height
     const float InkThreshold = 0.4f;
-    const int DataSaturation = 60;
 
     // One each: the subpixel position and so the best size can differ per label
     readonly DigitReader _last = new(darkText: false, digits: 6);
@@ -21,15 +24,15 @@ sealed class AxisReader
 
     /// <summary>The part of the window which has to be captured.</summary>
     public static Rectangle Needs(Rectangle chart, float scale) =>
-        Rectangle.FromLTRB(chart.Left, chart.Bottom - (int)((RowTop + DataBand + 3) * scale), chart.Right, chart.Bottom);
+        Rectangle.FromLTRB(chart.Left, chart.Bottom - (int)((RowTop + 3) * scale), chart.Right, chart.Bottom);
 
     public AxisReading? Read(Frame frame, Rectangle chart, float scale)
     {
         chart.Intersect(new Rectangle(0, 0, frame.Width, frame.Height));
         int top = chart.Bottom - (int)MathF.Round(RowTop * scale), bottom = chart.Bottom - (int)MathF.Round(RowBottom * scale);
-        if (top - DataBand * scale <= chart.Top || chart.Width < 100) return null;
+        if (top <= chart.Top || chart.Width < 100) return null;
 
-        (int second, int left, int right)? last = null;
+        (int second, int center)? last = null;
         int x = chart.Right - 2;
         // A few runs at most: the row can hold stray marks at the right
         for (int tries = 0; tries < 5; tries++)
@@ -39,33 +42,50 @@ sealed class AxisReader
             if (run.Width < LabelMinWidth * scale || run.Width > LabelMaxWidth * scale) continue;
 
             var reader = last is null ? _last : _previous;
-            if (reader.Read(frame.Bgra, frame.Stride, run) is not { } read || SecondOfDay(read.Digits) is not { } second)
+            if (reader.Read(frame.Bgra, frame.Stride, WholeSeconds(frame, run)) is not { } read || SecondOfDay(read.Digits) is not { } second)
             {
                 // An unreadable right-most label must not make the one left of it look like the newest
-                return last is { } l ? Result(frame, chart, scale, top, l, 0, 0) : null;
+                return last is { } l ? new AxisReading(l.second, l.center, 0, 0) : null;
             }
+            int center = run.Left + run.Width / 2;
             if (last is not { } newest)
             {
-                last = (second, run.Left, run.Right);
+                last = (second, center);
                 continue;
             }
             int step = (newest.second - second + 86400) % 86400;
-            return Result(frame, chart, scale, top, newest, step, newest.right - run.Right);
+            return new AxisReading(newest.second, newest.center, step, newest.center - center);
         }
-        return last is { } only ? Result(frame, chart, scale, top, only, 0, 0) : null;
+        return last is { } only ? new AxisReading(only.second, only.center, 0, 0) : null;
     }
 
-    static AxisReading Result(Frame frame, Rectangle chart, float scale, int rowTop,
-        (int second, int left, int right) label, int step, int spacing)
+    /// <summary>
+    /// The hh:mm:ss part of a label: what is left of a decimal point. The point is a small mark low in the text,
+    /// where a colon also has one high up. Without a point the whole label.
+    /// </summary>
+    static Rectangle WholeSeconds(Frame frame, Rectangle run)
     {
-        // Played data is coloured (bars, outlines); the grid, zero line and empty space right of it are grey
-        int center = (label.left + label.right) / 2;
-        int from = chart.Right - (int)(PriceAxisWidth * scale);
-        bool behind = false;
-        for (int x = from; x >= center && !behind; x--)
-            for (int y = rowTop - (int)(DataBand * scale); y < rowTop && !behind; y++)
-                behind = frame.Saturation(x, y) > DataSaturation;
-        return new AxisReading(label.second, label.right, step, spacing, behind);
+        int lastInk = -1; // right-most column of the marks before the current one
+        for (int x = run.Left; x < run.Right;)
+        {
+            if (!Lit(x)) { x++; continue; }
+            int start = x, high = run.Bottom;
+            for (; x < run.Right && Lit(x); x++)
+                for (int y = run.Top; y < run.Bottom; y++)
+                    if (frame.Luminance(x, y) > InkThreshold) { high = Math.Min(high, y); break; }
+
+            bool point = high >= run.Top + PointTop * run.Height && x - start <= PointMaxWidth * run.Height;
+            if (point && lastInk >= 0) return Rectangle.FromLTRB(run.Left, run.Top, lastInk + 1, run.Bottom);
+            lastInk = x - 1;
+        }
+        return run;
+
+        bool Lit(int column)
+        {
+            for (int y = run.Top; y < run.Bottom; y++)
+                if (frame.Luminance(column, y) > InkThreshold) return true;
+            return false;
+        }
     }
 
     static Rectangle? NextRun(Frame frame, int left, int from, int top, int bottom, int gap)

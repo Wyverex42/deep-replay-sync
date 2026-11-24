@@ -94,6 +94,13 @@ loading after Set).
   advances every second**, showing the replay time minus a constant which depends on the zoom (about 3.8 s at 28 s
   between labels, 66 px). The constant is calibrated at every minute change. An earlier session rejected the axis as
   "past bars only, breaks on zoom": recording it while playing showed otherwise.
+- **Zoomed far in, Deepdom's labels show fractions** with trailing zeros dropped (`09:52:19`, `09:52:24.75`,
+  `09:52:30.5`, `09:52:36.25`, 2026-11-24), so their widths differ. They are centred on their ticks. The reader
+  takes the part left of the decimal point (rounded down, safe like every label) and places labels by their centre.
+- **Deepdom's layout differs per user**: panes, indicators (e.g. a CVD line right above the axis instead of bars),
+  a profile panel and value markers inside the same child window. An earlier rule took a label as played when
+  coloured data was right of it; with such a layout a marker or the profile could make a future label look played.
+  Removed on 2026-11-24: only the label row is read, and only the offset measured at a minute change is used.
 - **Deepchart's bar countdown** shows `bar length - seconds into the bar`, rounded up: `00:24` on 1 minute bars is
   second 36.0 to 36.99. It is redrawn up to ~0.6 s late.
 - Both are read by matching rendered Segoe UI digits: 261 of 261 recorded frames right. The Windows OCR engine read
@@ -103,6 +110,11 @@ loading after Set).
   only). Windows 10 draws a yellow border around the captured windows (not in the image); Windows 11 can turn it off.
   Checked on Windows 10 22H2 on 2026-11-23: both clocks read. `PrintWindow` took 135 ms of Deepdom's
   UI thread per image. Copying whole windows from the GPU cost ~20 % of a CPU core per window, the strips ~1 %.
+- **Use a capture from one thread only.** On 2026-11-24 a `FrameArrived` handler disposing old frames on the
+  capture's thread deadlocked with a region copy on the reading thread (seen with `dotnet-stack`): both screen clocks
+  stopped for good, Deepdom's border went away, the sync fell back to the minute clocks (safe, ~60 s lag). Frames
+  are now pulled with `TryGetNextFrame` when polling, and a watchdog starts a new reading thread when one has not
+  finished a poll for 5 s (at most every 30 s).
 - **Deepdom's log files are encrypted**: left alone.
 - The main DOM and chart windows contain **order buttons** (`btnBuyMkt`, `btnSellMkt`, `btnBuyLmt`, ...). The tools
   never send anything outside the Replay Manage windows.
@@ -170,7 +182,7 @@ At 0.57x Deepchart has to be paused about 40 % of the time whatever the algorith
 1. **Clock per app** (`ReplayClock`): each rollover of the minute display is an exact anchor. Any other change of the
    displayed minute (Set, Forward, skipped minutes) is a jump: the clock is unanchored until the next rollover.
 2. **Deepdom's lower bound** moves only with what was seen: `label + offset - step` from the axis, where
-   `offset = minute - label` just after a rollover, or after Play from a minute it was loaded at. Before that the label itself, when it is under played data. It
+   `offset = minute - label` just after a rollover, or after Play from a minute it was loaded at. Before that only the minute clock counts. It
    is never extrapolated. Without a readable axis it only moves at rollovers.
 3. **Deepchart's upper bound** comes from the moment the countdown changes (or its settled value while paused) and
    advances at 1.02 x the speed in between. After failed reads it is credited as playing for the whole gap.
@@ -225,7 +237,10 @@ At 0.57x Deepchart has to be paused about 40 % of the time whatever the algorith
   while the axis label stands still (also when the chart is only scrolled back).
 - **Speeds set by hand** in the apps are followed (the mode comes from the speeds read), but not mirrored to the
   other app: a warning is shown when they differ.
-- **First minute after starting the tool** has ~2 s more lag: the axis offset is not calibrated yet.
+- **Deepdom's Time & Sales does not advance in replay** (2026-11-24): it is filled when the replay starts, then
+  stands still. It would have been a layout-independent lower bound (a printed trade has been played).
+- **Until Deepdom's first minute change** after starting the tool (or after its time jumped) Deepchart waits on
+  the minute clock: up to a minute of lag, once. The app shows "seconds from the next minute" meanwhile.
 - **Bars under one minute** in Deepchart make the countdown useless (safe, but ~30 s of lag).
 - **Deepdom crash mid-session**: after a restart Deepdom is at an earlier time; Deepchart is held until Deepdom passes
   it, which can be long. Deepchart can only go back with Reset → Set.

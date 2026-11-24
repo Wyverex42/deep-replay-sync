@@ -43,9 +43,8 @@ readonly record struct Banner(Level Level, string Title, string Detail)
                 : new(Level.Holding, $"Changing speed to x{target}", "Deepchart is never the faster one meanwhile.");
         }
 
-        // While Deepdom's time is only a rough lower bound, "ahead" would mostly be a false alarm. In fast forward a
-        // little ahead is accepted.
-        if (s is { Ahead: > 0, AheadBound: > ClearlyAhead, DomTimeIsRough: false, FastForward: false })
+        // In fast forward a little ahead is accepted
+        if (s is { Ahead: > 0, AheadBound: > ClearlyAhead, FastForward: false })
         {
             return new(Level.Danger, "Deepchart is ahead", chartPlaying
                 ? "It is playing past what Deepdom has played."
@@ -78,7 +77,9 @@ readonly record struct Banner(Level Level, string Title, string Detail)
                 : new(Level.Holding, $"Fast forward x{speed}", "Deepchart waits for Deepdom to catch up.");
         }
         if (domPlaying && !dom.ToTheSecond)
-            return new(Level.Holding, state, "Can not read the seconds in Deepdom. Keep its chart and time axis visible.");
+            return s.DomSecondsWaiting
+                ? new(Level.Holding, state, "Deepdom's seconds are used from its next minute change.")
+                : new(Level.Holding, state, "Can not read the seconds in Deepdom. Keep its chart and time axis visible.");
         if (chartPlaying && s.ChartBoost)
             return new(Level.Good, "Catching up", "Deepchart plays at x2 until it is just behind Deepdom, then x1 again.");
         if (chartPlaying)

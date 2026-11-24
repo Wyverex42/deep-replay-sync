@@ -1113,7 +1113,7 @@ sealed class SyncController : IDisposable
         _chartHeld,
         _domUnconfirmed,
         _chartReset,
-        _dom.ToTheSecond && !_domScreen.Calibrated,
+        _axisReadable && !_dom.ToTheSecond,
         !_domUnconfirmed && _chart.Clock.Anchored && _dom.Clock.Anchored
             ? (_chart.Clock.Estimate - _dom.Clock.Estimate).TotalSeconds
             : null,
