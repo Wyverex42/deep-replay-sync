@@ -44,7 +44,8 @@ sealed class SyncController : IDisposable
     int _rolloversSinceAxisMoved; // Deepdom minute changes while playing since that label last moved
     bool _domChartStuck;          // Deepdom's box plays on but its chart does not move: the box is not what it shows
     int? _tracedCountdown;
-    bool _boosting;               // Deepchart should play at BoostSpeed to close a gap at x1
+    int _boostSpeed = 1;          // the speed Deepchart should play at to close a gap at x1 (1: not catching up)
+    int _boostCredit = 1;         // the last catch-up speed typed, credited to the bound until x1 is seen again
     bool _boostSpeedSet;          // Deepchart's speed may have been raised for that and was not seen back at x1
     double? _boostPressedAt;
     double _boostStepSince;
@@ -109,9 +110,11 @@ sealed class SyncController : IDisposable
     // Deepdom's box changed minute this often while its axis label stood still: its chart is not moving
     const int StuckAfterRollovers = 2;
     // Catching up at x1: when Deepdom plays as fast as Deepchart a held Deepchart never gets back by itself, so it
-    // plays at this speed from BoostFrom to BoostTo replay seconds beyond the resume point (margin + hysteresis)
-    const int BoostSpeed = 2;
-    const double BoostFrom = 3, BoostTo = 1;
+    // plays faster while it is behind the resume point (margin + hysteresis). x2 from BoostFrom to BoostTo replay
+    // seconds behind it; a faster speed only while BoostLead wall seconds at it stay behind it, even if Deepdom stood
+    // still (BoostEnter times that to go up). So it slows down step by step as the gap closes.
+    static readonly int[] BoostSpeeds = [2, 4, 8, 16];
+    const double BoostFrom = 3, BoostTo = 1, BoostLead = 1.5, BoostEnter = 1.5;
     // A speed change is not instant: the old, higher speed is credited to Deepchart's bound this long after its box
     // shows a lower one
     const double SpeedSettle = 5;
@@ -303,48 +306,69 @@ sealed class SyncController : IDisposable
         _chartBoxSpeed = box;
         int speed = box;
         if (now < _settleUntil) speed = Math.Max(speed, _settleSpeed);
-        if (_boostSpeedSet) speed = Math.Max(speed, BoostSpeed);
+        if (_boostSpeedSet) speed = Math.Max(speed, _boostCredit);
         return speed;
     }
 
     /// <summary>
+    /// The catch-up speed for a gap of room replay seconds behind the resume point: the fastest which keeps BoostLead
+    /// wall seconds of play short of it, or 1. Going up needs BoostEnter times that, so it does not flap.
+    /// </summary>
+    static int BoostLevel(double room, int current)
+    {
+        int level = 1;
+        foreach (int s in BoostSpeeds)
+        {
+            bool held = current >= s;
+            double need = s == BoostSpeeds[0] ? (held ? BoostTo : BoostFrom) : s * BoostLead * (held ? 1 : BoostEnter);
+            if (room >= need) level = s;
+        }
+        return level;
+    }
+
+    /// <summary>
     /// Catching up at x1. On a PC where Deepdom keeps up with its speed, every second Deepchart was held is lost for
-    /// good: Deepchart can only be paused, so it plays at BoostSpeed until it is close again. Only Deepchart's speed is
-    /// changed. The pause rule stays as it is: the bound is credited at the boost speed (ChartSpeedForBound).
+    /// good: Deepchart can only be paused, so it plays faster until it is close again, the faster the further behind
+    /// (BoostLevel). Only Deepchart's speed is changed. The pause rule stays as it is: the bound is credited at the
+    /// catch-up speed (ChartSpeedForBound).
     /// </summary>
     void Boost()
     {
         if (!_chart.App.IsConnected || _chart.Last is not { } chart) return;
 
         double resumeAt = _options.Margin + _options.Hysteresis;
-        bool wanted = SyncOn && _speedChange is null && !FastForward && chart.Playing && !_chartReset
-                      && _dom.Last is { Speed: 1, Playing: true }
-                      && AheadBound is { } behind && behind < -(resumeAt + (_boosting ? BoostTo : BoostFrom));
-        if (wanted && !_boosting && chart.Speed == 1)
+        bool eligible = SyncOn && _speedChange is null && !FastForward && chart.Playing && !_chartReset
+                        && _dom.Last is { Speed: 1, Playing: true };
+        int level = eligible && AheadBound is { } behind ? BoostLevel(-behind - resumeAt, _boostSpeed) : 1;
+        bool boosting = _boostSpeed > 1;
+        if (level > 1 && !boosting && chart.Speed == 1)
         {
-            _boosting = _boostSpeedSet = true;
-            _boostStepSince = Now;
-            _boostPressedAt = null;
-            _log($"Deepchart is {-AheadBound!.Value:0.0}s behind: catching up at x{BoostSpeed}");
+            SetBoost(level);
+            _boostSpeedSet = true;
+            _log($"Deepchart is {-AheadBound!.Value:0.0}s behind: catching up at x{level}");
         }
-        else if (!wanted && _boosting)
+        else if (level > 1 && boosting && level != _boostSpeed)
         {
-            _boosting = false;
-            _boostStepSince = Now;
-            _boostPressedAt = null;
+            SetBoost(level);
+            if (_options.Verbose) _log($"Deepchart is {-AheadBound!.Value:0.0}s behind: catching up at x{level}");
+        }
+        else if (level == 1 && boosting)
+        {
+            SetBoost(1);
             if (_options.Verbose) _log("Deepchart back to x1");
         }
 
         // A speed change of the user sets Deepchart itself
         if (_speedChange is not null || !_boostSpeedSet) return;
         // Set by hand: not ours to undo
-        if (chart.Speed is not (1 or BoostSpeed))
+        if (chart.Speed != 1 && Array.IndexOf(BoostSpeeds, chart.Speed) < 0)
         {
-            _boosting = _boostSpeedSet = false;
+            _boostSpeed = 1;
+            _boostSpeedSet = false;
             return;
         }
 
-        int target = _boosting ? BoostSpeed : 1;
+        int target = _boostSpeed;
         if (chart.Speed == target)
         {
             _boostPressedAt = null;
@@ -359,23 +383,32 @@ sealed class SyncController : IDisposable
         if (_boostPressedAt is { } pressed && Now - pressed < SpeedPressAgain) return;
         if (Now - _boostStepSince > SpeedPressTimeout)
         {
-            if (_boosting)
+            if (target > 1)
             {
-                _log($"Deepchart did not take x{BoostSpeed}: not catching up");
-                _boosting = false;
-                _boostStepSince = Now;
+                _log($"Deepchart did not take x{target}: not catching up");
+                SetBoost(1);
+                target = 1;
             }
             else if (!_boostTold)
             {
-                // Still credited at the boost speed, so it is held more often but never ahead
+                // Still credited at the catch-up speed, so it is held more often but never ahead
                 _log("Deepchart does not go back to x1: trying on. Set it by hand if this stays");
                 _boostTold = true;
             }
         }
         // A timed out press may still be carried out: the reading decides, not the result
-        if (_boosting) _chart.App.TypeSpeed(BoostSpeed);
+        if (target > 1) _chart.App.TypeSpeed(target);
         else _chart.App.PressSpeedPreset(1);
         _boostPressedAt = Now;
+    }
+
+    /// <summary>Changes the catch-up speed to press. The bound keeps the last one above x1 until x1 is seen.</summary>
+    void SetBoost(int speed)
+    {
+        _boostSpeed = speed;
+        if (speed > 1) _boostCredit = speed;
+        _boostStepSince = Now;
+        _boostPressedAt = null;
     }
 
     // Reset or loading: where it will be is unknown, also when the box and the chart still show the old time.

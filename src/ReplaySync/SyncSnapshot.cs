@@ -16,7 +16,7 @@ sealed record AppSnapshot(
 /// the best guess and the worst case. Either is null while it is not known.
 /// SpeedTarget: a speed change in progress. Overtaking: slowing to x1, Deepdom passes the held Deepchart first.
 /// FastForward: both play faster than x1 and Deepchart is kept within FastBand / 2 of Deepdom (FastAhead), not behind.
-/// ChartBoost: Deepchart plays at x2 (or is being set back to x1) to catch up with Deepdom at x1.
+/// ChartBoost: Deepchart plays at x2 to x16, by the gap (or is being set back to x1), to catch up with Deepdom at x1.
 /// DomSecondsWaiting: Deepdom's axis is read, but its seconds count only from its next minute change.
 /// </summary>
 sealed record SyncSnapshot(
