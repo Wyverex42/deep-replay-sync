@@ -14,6 +14,10 @@
 /// - A label which jumps faster than the replay can play (chart dragged) is ignored until the next minute change.
 /// - A label which moves back while playing is a chart scrolled into the past: ignored until it is back. Once
 ///   playback has stopped it is a restart at an earlier time.
+/// - The crosshair's time box can hide the right-most labels. A label read whole label spacings left of the view's,
+///   with the box over the view's position, is the same view: its time plus that many steps. The labels can be rounded
+///   down fractions, so that is known to within a second per label, taken to the safe side (lower to bound, higher to
+///   calibrate). A view taken while covered moves to the label which appears right of it in the same way.
 /// </summary>
 sealed class DeepdomScreenTime
 {
@@ -28,6 +32,7 @@ sealed class DeepdomScreenTime
     AxisReading? _view;
     double? _offset;
     DateTime? _label, _rolloverMinute;
+    int _labelHidden; // _label is the view's label to within this many seconds (labels hidden by the crosshair)
     double _labelAt, _rolloverAt;
     bool _untrusted;
     bool _stopped; // seen not playing since the last label
@@ -41,6 +46,7 @@ sealed class DeepdomScreenTime
     {
         _view = null;
         _label = _rolloverMinute = null;
+        _labelHidden = 0;
         _offset = null;
         _untrusted = _stopped = false;
         _steps.Clear();
@@ -62,17 +68,31 @@ sealed class DeepdomScreenTime
     /// <summary>A replay time Deepdom has certainly reached, or null.</summary>
     public DateTime? Update(AxisReading axis, double frameAt, DateTime minute, int speed, DateTime? knownReached = null)
     {
-        var label = Nearest(minute, axis.SecondOfDay);
         WentBack = false;
 
         // Without the label left of it the zoom can not be checked: only the label itself is usable
         bool canCheckView = axis.StepSeconds > 0;
-        if (canCheckView && _view is null)
+        if (canCheckView && _view is null) _view = axis;
+
+        // Labels hidden right of the one read: it stands for the view's label, that many steps later
+        int hidden = _view is { } view ? Hidden(view, axis) : 0;
+        var label = Nearest(minute, axis.SecondOfDay);
+        if (hidden > 0) label = label.AddSeconds(hidden * PerLabel(_view!.Value, axis).Step);
+
+        if (canCheckView && hidden == 0 && _view is { } old && Hidden(axis, old) is > 0 and var uncovered)
         {
+            // The view was taken while covered and its right-most label is now seen: what is known moves to it
+            int step = PerLabel(old, axis).Step;
             _view = axis;
+            if (_offset is { } o) _offset = o - uncovered * (step + 1);
+            if (_label is { } l)
+            {
+                _label = l.AddSeconds(uncovered * step);
+                _labelHidden += uncovered;
+            }
         }
         // Compared with the view at calibration, so that many small zooms can not add up unnoticed
-        else if (canCheckView && ViewChanged(_view!.Value, axis))
+        else if (canCheckView && hidden == 0 && ViewChanged(_view!.Value, axis))
         {
             _view = axis;
             _label = null;
@@ -84,17 +104,21 @@ sealed class DeepdomScreenTime
         if (_label is { } previous)
         {
             double moved = (label - previous).TotalSeconds, passed = Math.Max(0, frameAt - _labelAt);
-            if (moved < 0)
+            // Both stand for the view's label, each to within a second per hidden label
+            double slack = hidden == _labelHidden ? 0 : hidden + _labelHidden;
+            if (moved + slack < 0)
             {
-                if (!_stopped || moved >= -Jitter) return null; // scrolled back: what is known stays, for when it returns
+                if (!_stopped || moved + slack >= -Jitter) return null; // scrolled back: what is known stays, for when it returns
                 WentBack = true;
                 _offset = null;
                 _rolloverMinute = null;
                 _label = label;
+                _labelHidden = hidden;
                 _labelAt = frameAt;
                 _stopped = false;
                 return null;
             }
+            moved -= slack;
 
             // How far the label can move by itself: what was played, and one step of it
             double possible = passed * speed * 1.2 + Math.Max(Step, 2 * SecondsPerPixel(axis));
@@ -114,7 +138,7 @@ sealed class DeepdomScreenTime
             else if (moved > 0)
             {
                 _stopped = false;
-                if (passed < 1.5)
+                if (passed < 1.5 && slack == 0)
                 {
                     _steps.Enqueue(moved);
                     if (_steps.Count > 10) _steps.Dequeue();
@@ -123,20 +147,21 @@ sealed class DeepdomScreenTime
         }
         _labelAt = frameAt;
         _label = label;
+        _labelHidden = hidden;
         if (_untrusted) return null;
 
         if (_rolloverMinute is { } exact && frameAt >= _rolloverAt + CalibrateFrom)
         {
             if (frameAt <= _rolloverAt + CalibrateUntil)
             {
-                double offset = (exact - label).TotalSeconds;
+                double offset = (exact - label).TotalSeconds - hidden; // the latest the view's label can be
                 if (offset is >= -CalibrateUntil and <= MaxOffset) _offset = offset;
             }
             _rolloverMinute = null;
         }
 
         if (!canCheckView || _offset is not { } known) return null;
-        var bound = label.AddSeconds(known - Step);
+        var bound = label.AddSeconds(known - Step - hidden); // the earliest the view's label can be
 
         // It can not be past the minute which Deepdom shows
         if (bound >= minute.AddSeconds(62)) return null;
@@ -146,18 +171,46 @@ sealed class DeepdomScreenTime
     // Zoomed far out the label advances in steps of several seconds
     double Step => _steps.Count == 0 ? 1 : Math.Max(1, _steps.Max());
 
+    // Safe at any value: the replay was at least at knownReached when this label was seen. One at or below 0 still
+    // moves on with the label, where none would wait for the next minute change
     void RestartFrom(DateTime? knownReached, DateTime label)
     {
         double? offset = knownReached is { } reached ? (reached - label).TotalSeconds : null;
-        _offset = offset is > 0 and <= MaxOffset ? offset : null;
+        _offset = offset is <= MaxOffset ? offset : null;
     }
+
+    /// <summary>
+    /// How many labels right of the one read by `left` the label `right` sits, when it lies under what covers the right
+    /// of `left` (the crosshair's time box), in the same zoom. Otherwise 0.
+    /// </summary>
+    static int Hidden(AxisReading right, AxisReading left)
+    {
+        if (left.CoveredTo <= left.Center || right.Spacing <= 0) return 0;
+        if (left.Spacing > 0 && !SameZoom(left, right)) return 0;
+        int spacing = PerLabel(right, left).Spacing, distance = right.Center - left.Center;
+        int labels = (int)Math.Round((double)distance / spacing);
+        if (labels < 1 || Math.Abs(distance - labels * spacing) > ViewTolerance + labels * SpacingTolerance / 2) return 0;
+        // A label partly under it is part of its run
+        return right.Center >= left.CoveredFrom - ViewTolerance && right.Center <= left.CoveredTo + ViewTolerance ? labels : 0;
+    }
+
+    // Step and spacing from one label to the next: with one hidden between the two read (the crosshair's time box)
+    // both are a multiple of it, so the smaller of two readings
+    static (int Step, int Spacing) PerLabel(AxisReading a, AxisReading b) =>
+        a.Spacing > 0 && (b.Spacing <= 0 || a.Spacing <= b.Spacing) ? (a.StepSeconds, a.Spacing) : (b.StepSeconds, b.Spacing);
 
     static double SecondsPerPixel(AxisReading a) => a.Spacing > 0 ? (double)a.StepSeconds / a.Spacing : 0;
 
-    static bool ViewChanged(AxisReading a, AxisReading b) =>
-        Math.Abs(a.Center - b.Center) > ViewTolerance
-        || Math.Abs(a.Spacing - b.Spacing) > SpacingTolerance
-        || Math.Abs(a.StepSeconds - b.StepSeconds) > 1;
+    static bool ViewChanged(AxisReading a, AxisReading b) => Math.Abs(a.Center - b.Center) > ViewTolerance || !SameZoom(a, b);
+
+    // Also when one reading skipped labels: twice the spacing and twice the step is the same scale
+    static bool SameZoom(AxisReading a, AxisReading b)
+    {
+        if (a.Spacing > b.Spacing) (a, b) = (b, a);
+        int times = Math.Max(1, (int)Math.Round((double)b.Spacing / a.Spacing));
+        return Math.Abs(a.Spacing * times - b.Spacing) <= SpacingTolerance * times
+               && Math.Abs(a.StepSeconds * times - b.StepSeconds) <= times;
+    }
 
     static DateTime Nearest(DateTime minute, int secondOfDay)
     {

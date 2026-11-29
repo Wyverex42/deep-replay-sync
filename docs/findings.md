@@ -97,6 +97,14 @@ loading after Set).
 - **Zoomed far in, Deepdom's labels show fractions** with trailing zeros dropped (`09:52:19`, `09:52:24.75`,
   `09:52:30.5`, `09:52:36.25`, 2026-11-24), so their widths differ. They are centred on their ticks. The reader
   takes the part left of the decimal point (rounded down, safe like every label) and places labels by their centre.
+- **Deepdom's crosshair** draws a light box with date and time (~165 px, wider than any label) on the axis row
+  under the mouse, hiding one or two labels (2026-11-29). Over the right end it hid the right-most label, so the
+  label left of it was read as the newest: a different position, taken for a zoom. Every mouse move restarted the
+  offset a step lower until it gave no bound (Deepchart held until the next minute change). The reader now reports
+  runs too wide for a label as cover. A label read whole spacings left of the view's, with the cover over the view's
+  position, counts as the view's label plus that many steps, within a second per hidden label (fractions are
+  rounded down) on the safe side. A view taken while covered moves to the label that appears right of it. A skipped
+  label between the two read gives a multiple of the step and spacing, the same scale, not a zoom.
 - **Deepdom's layout differs per user**: panes, indicators (e.g. a CVD line right above the axis instead of bars),
   a profile panel and value markers inside the same child window. An earlier rule took a label as played when
   coloured data was right of it; with such a layout a marker or the profile could make a future label look played.

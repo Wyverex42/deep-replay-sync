@@ -481,7 +481,8 @@ sealed class SyncController : IDisposable
         {
             _tracedAxis = seen.Value;
             var a = seen.Value;
-            _log($"trace Deepdom axis {TimeSpan.FromSeconds(a.SecondOfDay):hh\\:mm\\:ss} step {a.StepSeconds}s frame {seen.FrameAt:0.000}");
+            string covered = a.CoveredTo > 0 ? $" at {a.Center}, covered {a.CoveredFrom}-{a.CoveredTo}" : "";
+            _log($"trace Deepdom axis {TimeSpan.FromSeconds(a.SecondOfDay):hh\\:mm\\:ss} step {a.StepSeconds}s{covered} frame {seen.FrameAt:0.000}");
         }
 
         DateTime? known = _dom.Clock.Anchored && !_domUnconfirmed ? _dom.Clock.Bound : null;

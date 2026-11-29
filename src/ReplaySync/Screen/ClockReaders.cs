@@ -6,8 +6,11 @@ using System.Drawing;
 ///
 /// Zoomed far in the labels show fractions (09:52:19, 09:52:24.75, 09:52:30.5): the whole second is read, rounded
 /// down like every label, and the labels are placed by their centre, which is their tick whatever their width.
+///
+/// CoveredFrom..CoveredTo: something too wide for a label right of it (the crosshair's time box), which can hide the
+/// labels right of the one read. Both 0 when nothing is.
 /// </summary>
-readonly record struct AxisReading(int SecondOfDay, int Center, int StepSeconds, int Spacing);
+readonly record struct AxisReading(int SecondOfDay, int Center, int StepSeconds, int Spacing, int CoveredFrom = 0, int CoveredTo = 0);
 
 /// <summary>Finds and reads Deepdom's time axis: the bottom row of the chart's native child window.</summary>
 sealed class AxisReader
@@ -33,19 +36,26 @@ sealed class AxisReader
         if (top <= chart.Top || chart.Width < 100) return null;
 
         (int second, int center)? last = null;
+        int coverFrom = 0, coverTo = 0;
         int x = chart.Right - 2;
-        // A few runs at most: the row can hold stray marks at the right
-        for (int tries = 0; tries < 5; tries++)
+        // A few runs at most: the row can hold stray marks and the crosshair's time box at the right
+        for (int tries = 0; tries < 6; tries++)
         {
             if (NextRun(frame, chart.Left, x, top, bottom, (int)(LabelGap * scale)) is not { } run) break;
             x = run.Left - 1;
+            if (run.Width > LabelMaxWidth * scale && last is null)
+            {
+                // Labels under it are hidden: the one read next is not the right-most of the view
+                coverFrom = run.Left;
+                if (coverTo == 0) coverTo = run.Right;
+            }
             if (run.Width < LabelMinWidth * scale || run.Width > LabelMaxWidth * scale) continue;
 
             var reader = last is null ? _last : _previous;
             if (reader.Read(frame.Bgra, frame.Stride, WholeSeconds(frame, run)) is not { } read || SecondOfDay(read.Digits) is not { } second)
             {
                 // An unreadable right-most label must not make the one left of it look like the newest
-                return last is { } l ? new AxisReading(l.second, l.center, 0, 0) : null;
+                return last is { } l ? new AxisReading(l.second, l.center, 0, 0, coverFrom, coverTo) : null;
             }
             int center = run.Left + run.Width / 2;
             if (last is not { } newest)
@@ -54,9 +64,9 @@ sealed class AxisReader
                 continue;
             }
             int step = (newest.second - second + 86400) % 86400;
-            return new AxisReading(newest.second, newest.center, step, newest.center - center);
+            return new AxisReading(newest.second, newest.center, step, newest.center - center, coverFrom, coverTo);
         }
-        return last is { } only ? new AxisReading(only.second, only.center, 0, 0) : null;
+        return last is { } only ? new AxisReading(only.second, only.center, 0, 0, coverFrom, coverTo) : null;
     }
 
     /// <summary>
