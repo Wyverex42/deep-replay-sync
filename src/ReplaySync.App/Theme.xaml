@@ -11,7 +11,7 @@
 
     <SolidColorBrush x:Key="IdleBack" Color="#2B3038" />
     <SolidColorBrush x:Key="GoodBack" Color="#17492F" />
-    <SolidColorBrush x:Key="HoldingBack" Color="#5A430F" />
+    <SolidColorBrush x:Key="WarningBack" Color="#5A430F" />
     <SolidColorBrush x:Key="DangerBack" Color="#7A2020" />
     <SolidColorBrush x:Key="GoodText" Color="#63D699" />
     <SolidColorBrush x:Key="WarningText" Color="#F0C04E" />
@@ -28,6 +28,48 @@
         <Setter Property="CornerRadius" Value="6" />
         <Setter Property="Padding" Value="12,8" />
         <Setter Property="Margin" Value="0,8,0,0" />
+    </Style>
+
+    <!-- An app's status: the background is its colour, set in code -->
+    <Style x:Key="StatusPanel" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource IdleBack}" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="Padding" Value="10,4,10,5" />
+        <Setter Property="Margin" Value="0,6,0,0" />
+    </Style>
+
+    <!-- On the panel's colour: lighter than Muted, which is too dark on amber and red -->
+    <Style x:Key="PanelHint" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{StaticResource Text}" />
+        <Setter Property="Opacity" Value="0.8" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+
+    <Style x:Key="IconToggle" TargetType="ToggleButton">
+        <Setter Property="Background" Value="{StaticResource Raised}" />
+        <Setter Property="Foreground" Value="{StaticResource Text}" />
+        <Setter Property="BorderBrush" Value="{StaticResource Line}" />
+        <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Border x:Name="Frame" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="1" CornerRadius="4">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource Muted}" />
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource Accent}" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
     </Style>
 
     <Style TargetType="Button">

@@ -217,7 +217,9 @@ At 0.57x Deepchart has to be paused about 40 % of the time whatever the algorith
 10. **Speed** (the app's x1 / x8 / x40 / x100 buttons or a typed 1 to 100, console keys 1 to 4): a user click like
     Play. Going up Deepdom is set first, going down Deepchart, so Deepchart is never the faster one. A preset is
     pressed, any other value is typed into `nudSpeed/PART_Txt` (taken without Enter: the slider follows). Each app
-    is pressed again until its box shows the speed.
+    is pressed again until its box shows the speed. A speed request ends a catch-up at x2 to x16 (its credit stays
+    for the settle time): before 2026-12-02 the catch-up took the new x4 or x8 for its own and set Deepchart back to
+    x1, which left it at x1 while Deepdom played x4.
 11. **Fast forward** (both above x1): Deepchart is kept within ±`FastLeadSeconds` (1) wall second of playback of
     Deepdom (±40 s at x40, ±100 s at x100), on the best guesses. No catch-up. A box that skips minutes while
     playing fast, no further than could have been played, is progress, not a jump.

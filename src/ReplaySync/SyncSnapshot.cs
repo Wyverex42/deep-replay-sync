@@ -9,7 +9,8 @@ sealed record AppSnapshot(
     bool Anchored,
     double Rate,
     bool RateMeasured,
-    bool ToTheSecond);
+    bool ToTheSecond,
+    double UnresponsiveFor);
 
 /// <summary>
 /// Everything a front end shows. Ahead and AheadBound are replay seconds, positive when Deepchart is ahead of Deepdom:
@@ -20,6 +21,10 @@ sealed record AppSnapshot(
 /// DomSecondsWaiting: Deepdom's axis is read, but its seconds count only from its next minute change.
 /// HoldReason: why the sync keeps Deepchart paused now, null while it plays or the sync is off.
 /// DomMinuteOnly: why Deepdom's time comes from its minute display only, null while its axis gives the seconds.
+/// DomLoading: Deepdom is reset or loading (neither Play nor Pause enabled).
+/// HoldKey / HeldFor: the kind of hold and how long Deepchart has been held, wall seconds.
+/// DomHint / ChartHint: in a few words for the user, why that app's seconds are not read. Null while they are.
+/// ChartSource / DomAxis: where Deepchart's upper bound comes from, and Deepdom's axis reader state (details).
 /// </summary>
 sealed record SyncSnapshot(
     AppSnapshot Chart,
@@ -44,4 +49,11 @@ sealed record SyncSnapshot(
     bool DomChartStuck,
     bool ChartBoost,
     string? HoldReason,
-    string? DomMinuteOnly);
+    string? DomMinuteOnly,
+    bool DomLoading,
+    string? HoldKey,
+    double? HeldFor,
+    string? DomHint,
+    string? ChartHint,
+    string ChartSource,
+    string DomAxis);

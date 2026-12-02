@@ -734,6 +734,21 @@ sealed class SyncController : IDisposable
         return ($"minute({why})", $"minute only: {why}");
     }
 
+    /// <summary>Why Deepdom's seconds are not read, in a few words for the user. Null while they are.</summary>
+    string? DomHint() =>
+        _dom.ToTheSecond ? null
+        : _screen.Dom is not { } seen ? "Can't see its time axis: keep its chart visible"
+        : seen.FrameAt < _dom.ScreenFrom ? "Seconds from its next minute change"
+        : _domScreen.Hint ?? "Its time axis gives no time";
+
+    /// <summary>Why Deepchart's seconds are not read, in a few words for the user. Null while they are.</summary>
+    string? ChartHint() => ChartSource().Key switch
+    {
+        "countdown" => null,
+        "minute-end" => "Waiting for its bar countdown to change",
+        _ => "Can't see its bar countdown: keep its chart visible",
+    };
+
     /// <summary>Where Deepchart's upper bound comes from.</summary>
     (string Key, string Text) ChartSource()
     {
@@ -938,6 +953,21 @@ sealed class SyncController : IDisposable
         {
             _log("Speed: both Replay Manage windows must be open");
             return false;
+        }
+
+        // The user's speed replaces a catch-up. Left on, Boost would take the new speed for one of its own (x2 to
+        // x16) and set it back to x1 once Deepdom is no longer at x1: Deepchart stayed at x1 while Deepdom played x4
+        if (_boostSpeedSet)
+        {
+            // A typed catch-up speed may not show in the box yet: still credited, as when the box goes down
+            double now = Now;
+            _settleSpeed = now < _settleUntil ? Math.Max(_settleSpeed, _boostCredit) : _boostCredit;
+            _settleUntil = now + SpeedSettle;
+            _boostSpeed = 1;
+            _boostSpeedSet = false;
+            _boostPressedAt = null;
+            _boostTold = false;
+            _log("Speed: catching up ends, the new speed is for both");
         }
 
         bool slowToTrade = speed == 1 && SyncOn && (dom.Speed > 1 || chart.Speed > 1);
@@ -1305,7 +1335,14 @@ sealed class SyncController : IDisposable
         _domChartStuck,
         _boostSpeedSet,
         _hold?.Text,
-        _dom.ToTheSecond ? null : DomSource().Text);
+        _dom.ToTheSecond ? null : DomSource().Text,
+        _domNotLoaded >= 2,
+        _hold?.Key,
+        _holdSince is { } since ? Now - since : null,
+        DomHint(),
+        ChartHint(),
+        ChartSource().Text,
+        $"label step {_domScreen.StepSeconds:0} s, {(_domScreen.Calibrated ? "calibrated" : "not calibrated")}");
 
     static AppSnapshot Describe(Tracked t) => new(
         t.Label,
@@ -1317,7 +1354,8 @@ sealed class SyncController : IDisposable
         t.Clock.Anchored,
         t.Clock.Rate,
         t.Clock.RateMeasured,
-        t.ToTheSecond);
+        t.ToTheSecond,
+        t.UnresponsiveSince is { } since ? Now - since : 0);
 
     public static string DescribeGap(double seconds) => seconds switch
     {

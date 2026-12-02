@@ -45,6 +45,24 @@ sealed class DeepdomScreenTime(Action<string>? note = null)
     /// a change of it is a change of the reason. One-off events go to the note callback.
     /// </summary>
     public string? Why { get; private set; } = "no axis image yet";
+
+    /// <summary>Why, in a few words for the user: what is going on and what they can do about it.</summary>
+    public string? Hint => Why switch
+    {
+        null => null,
+        "no axis image yet" => "Looking for its time axis",
+        "its axis label went back while playing (chart scrolled back?): ignored until it is back" =>
+            "Chart scrolled back: scroll it to the end",
+        "its axis label jumped (chart dragged?): ignored until its next minute change" =>
+            "Chart dragged: seconds from its next minute change",
+        "only one label of its axis is readable, so a zoom can not be told" =>
+            "Only one axis label readable: zoom out a little",
+        "its axis is more than a minute past its box: ignored" => "Its axis does not match its replay time",
+        _ => "Seconds from its next minute change",
+    };
+
+    /// <summary>Seconds per move of the right-most label, as learnt so far.</summary>
+    public double StepSeconds => Step;
     /// <summary>The last update saw the time move back: a restart at an earlier time, or a scrolled chart.</summary>
     public bool WentBack { get; private set; }
 

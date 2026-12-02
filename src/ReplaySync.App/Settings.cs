@@ -12,12 +12,15 @@ sealed class Settings
     public double Margin { get; set; } = Defaults.Margin;
     public double Hysteresis { get; set; } = Defaults.Hysteresis;
     public double CatchUp { get; set; } = Defaults.CatchUp;
-    public bool AlwaysOnTop { get; set; }
+    /// <summary>Display only: Deepchart's panel is green while it is at most this many seconds behind at x1.</summary>
+    public double GreenLag { get; set; } = 10;
+    public bool AlwaysOnTop { get; set; } = true;
 
     // A value outside these could let Deepchart get ahead
     public static bool ValidMargin(double v) => v is >= 0.5 and <= 60;
     public static bool ValidHysteresis(double v) => v is >= 0 and <= 60;
     public static bool ValidCatchUp(double v) => v is >= 30 and <= 86400;
+    public static bool ValidGreenLag(double v) => v is >= 1 and <= 300;
 
     public static Settings Load()
     {
@@ -27,6 +30,8 @@ sealed class Settings
                 && JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) is { } s
                 && ValidMargin(s.Margin) && ValidHysteresis(s.Hysteresis) && ValidCatchUp(s.CatchUp))
             {
+                // Display only, so a bad value is not a reason to drop the rest
+                if (!ValidGreenLag(s.GreenLag)) s.GreenLag = new Settings().GreenLag;
                 return s;
             }
         }
