@@ -18,6 +18,7 @@ sealed class SyncRunner
     readonly SyncOptions _options;
     readonly ConcurrentQueue<Action<SyncController>> _commands = new();
     readonly ConcurrentQueue<string> _log = new();
+    readonly LogFile _file = new();
     readonly AutoResetEvent _wake = new(false);
     readonly TaskCompletionSource<string[]> _finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly Thread _thread;
@@ -133,7 +134,9 @@ sealed class SyncRunner
     // The controller logs at the start of each long operation, so logging also publishes what it is doing
     void Log(string message)
     {
-        _log.Enqueue($"{DateTime.Now:HH:mm:ss}  {message}");
+        var at = DateTime.Now;
+        _log.Enqueue($"{at:HH:mm:ss}  {message}");
+        _file.Write(at, message);
         if (Thread.CurrentThread == _thread) Publish();
     }
 

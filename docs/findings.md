@@ -97,6 +97,10 @@ loading after Set).
 - **Zoomed far in, Deepdom's labels show fractions** with trailing zeros dropped (`09:52:19`, `09:52:24.75`,
   `09:52:30.5`, `09:52:36.25`, 2026-11-24), so their widths differ. They are centred on their ticks. The reader
   takes the part left of the decimal point (rounded down, safe like every label) and places labels by their centre.
+- **Deepdom's right-most label does not always move by 1 s** (2026-12-02): at 28 to 34 s between labels it moved
+  in 2 s steps, at 126 s in 6 s steps (4 to 6 px of axis each). With a step of 1 s assumed, every move was taken
+  for a small zoom (or, at 6 s, a drag) and Deepdom's seconds were never used: Deepchart was held at every minute
+  change until the next one. Such moves now teach the step, which lowers the bound by that much (safe).
 - **Deepdom's crosshair** draws a light box with date and time (~165 px, wider than any label) on the axis row
   under the mouse, hiding one or two labels (2026-11-29). Over the right end it hid the right-most label, so the
   label left of it was read as the newest: a different position, taken for a zoom. Every mouse move restarted the

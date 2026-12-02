@@ -43,6 +43,10 @@
                 <TextBlock Style="{StaticResource Caption}" Text="Deepchart compared with Deepdom" />
                 <TextBlock x:Name="GapText" FontSize="28" FontWeight="SemiBold" Text="&#x2014;" />
                 <TextBlock x:Name="BoundText" Style="{StaticResource Caption}" Text=" " />
+                <!-- Why the sync keeps Deepchart paused, to find holds which last longer than they should. A fixed
+                     height: it comes and goes with every hold, and the window must not jump -->
+                <TextBlock x:Name="HoldText" Style="{StaticResource Caption}" Height="48" Margin="0,4,0,0"
+                           TextTrimming="CharacterEllipsis" Text=" " />
             </StackPanel>
         </Border>
 
@@ -62,7 +66,7 @@
 
                 <TextBlock Text="Deepdom" FontWeight="SemiBold" VerticalAlignment="Center" />
                 <TextBlock x:Name="DomTime" Grid.Column="1" FontFamily="Consolas" FontSize="18" />
-                <TextBlock x:Name="DomState" Grid.Row="1" Grid.ColumnSpan="2" Style="{StaticResource Caption}" />
+                <TextBlock x:Name="DomState" Grid.Row="1" Grid.ColumnSpan="2" Style="{StaticResource Caption}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
 
                 <TextBlock Grid.Row="3" Text="Deepchart" FontWeight="SemiBold" VerticalAlignment="Center" />
                 <TextBlock x:Name="ChartTime" Grid.Row="3" Grid.Column="1" FontFamily="Consolas" FontSize="18" />

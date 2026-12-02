@@ -18,7 +18,7 @@ sealed class SyncController : IDisposable
     readonly Action<string> _log;
     readonly UIA3Automation _automation;
     readonly ScreenClocks _screen;
-    readonly DeepdomScreenTime _domScreen = new();
+    readonly DeepdomScreenTime _domScreen;
     readonly DeepchartScreenTime _chartScreen = new();
     readonly Tracked _chart, _dom;
     // One time base with the screen images
@@ -53,6 +53,12 @@ sealed class SyncController : IDisposable
     int _chartBoxSpeed;           // Deepchart's speed box at the last reading
     int _settleSpeed;             // the speed it showed before it went down, credited until _settleUntil
     double _settleUntil;
+    int _chartBoundSpeed = 1;     // the speed Deepchart's upper bound was last credited with
+    // Why Deepchart is held (null: it is not). The key has no numbers: a new key is a new reason and is logged.
+    (string Key, string Text)? _hold;
+    string? _holdLogged;          // the key logged last
+    double? _holdSince;
+    bool _longHoldTold;
 
     sealed class Tracked(ReplayApp app, ReplayClock clock)
     {
@@ -73,6 +79,7 @@ sealed class SyncController : IDisposable
     {
         _options = options;
         _log = log;
+        _domScreen = new(note => _log($"Deepdom {note}"));
         _automation = new UIA3Automation
         {
             // A frozen app must not block the loop: Deepchart keeps playing while we wait for Deepdom
@@ -118,6 +125,8 @@ sealed class SyncController : IDisposable
     // A speed change is not instant: the old, higher speed is credited to Deepchart's bound this long after its box
     // shows a lower one
     const double SpeedSettle = 5;
+    // A hold this long is logged with its reason, as is its end: normal holds at x1 are a few seconds
+    const double LongHold = 10;
 
     /// <summary>A speed change in progress. Apps are pressed in Order; HoldChart keeps Deepchart paused meanwhile.</summary>
     sealed class SpeedChange(int target, Queue<Tracked> order, bool holdChart, bool waitForOvertake)
@@ -148,14 +157,26 @@ sealed class SyncController : IDisposable
 
             AdvanceSpeedChange();
             Boost();
-            if (SyncOn) Correct();
-            else if (_chart.Last is { Playing: true }) _chartHeld = false; // resumed by hand while the sync was off
+            if (SyncOn)
+            {
+                Correct();
+            }
+            else
+            {
+                if (_chart.Last is { Playing: true }) _chartHeld = false; // resumed by hand while the sync was off
+                SetHold(null);
+                _holdLogged = null;
+            }
             _lastFault = null;
         }
         catch (Exception e)
         {
             _activity = null;
-            if (SyncOn && _chart.App.Pause()) _chartHeld = true;
+            if (SyncOn && _chart.App.Pause())
+            {
+                _chartHeld = true;
+                SetHold(("error", $"sync error: {e.Message}"));
+            }
             if (_lastFault != e.Message) _log($"Sync error, holding Deepchart: {e.Message}");
             _lastFault = e.Message;
         }
@@ -234,7 +255,7 @@ sealed class SyncController : IDisposable
         bool credit = isChart || (t.LastOk && !t.ToTheSecond);
         var credited = isChart && _chartMissedRead ? reading with { Playing = true } : reading;
         // The upper bound counts the fastest speed Deepchart may still be playing at
-        if (isChart) credited = credited with { Speed = ChartSpeedForBound(reading.Speed) };
+        if (isChart) credited = credited with { Speed = _chartBoundSpeed = ChartSpeedForBound(reading.Speed) };
         if (_options.Trace && (t.Last is not { } prev || prev.Text != reading.Text || prev.Playing != reading.Playing || prev.Speed != reading.Speed))
             _log($"trace {t.Label} box '{reading.Text}' {(reading.Playing ? "play" : "paused")} x{reading.Speed} at {now:0.000}");
         t.LastOk = true;
@@ -586,9 +607,17 @@ sealed class SyncController : IDisposable
     // Only Deepchart is ever paused or resumed
     void Correct()
     {
-        if (!_chart.App.IsConnected || _chart.Last is not { } chart) return;
+        if (!_chart.App.IsConnected || _chart.Last is not { } chart)
+        {
+            SetHold(("chart-gone", "Deepchart's Replay Manage window is not connected"));
+            return;
+        }
         // Reset or still loading: Play and Forward are disabled, and a typed date would look like its time
-        if (!chart.Playing && (_chartReset || _chart.MovedTo is not null)) return;
+        if (!chart.Playing && (_chartReset || _chart.MovedTo is not null))
+        {
+            SetHold(("chart-reset", "Deepchart is reset or loading: it can not play"));
+            return;
+        }
 
         double? bound = AheadBound;
         bool mustHold = bound is null || bound > -_options.Margin;
@@ -616,12 +645,17 @@ sealed class SyncController : IDisposable
             && (chart.Playing || _chart.App.CanPlay))
         {
             CatchUp(dom, -far);
+            SetHold(("forward", $"Deepchart was {-far:0}s behind and was Forwarded to Deepdom's minute"));
             return;
         }
 
         if (chart.Playing && mustHold)
         {
-            if (!_chart.App.Pause()) return;
+            if (!_chart.App.Pause())
+            {
+                SetHold(null);
+                return;
+            }
             if (!_chartHeld) _pauses++;
             if (_chartHeld) _log("Deepchart was resumed by hand while ahead: paused again");
             if (_options.Verbose) _log($"pause Deepchart ({bound:0.0}s)");
@@ -632,10 +666,116 @@ sealed class SyncController : IDisposable
         // While syncing Deepchart always follows: both run in sync or nothing does
         else if (!chart.Playing && mayResume)
         {
-            if (!_chart.App.Play()) return;
-            if (_options.Verbose) _log($"resume Deepchart ({bound:0.0}s)");
-            _chartHeld = false;
-            _chart.Last = chart with { Playing = true };
+            if (_chart.App.Play())
+            {
+                if (_options.Verbose) _log($"resume Deepchart ({bound:0.0}s)");
+                _chartHeld = false;
+                _chart.Last = chart with { Playing = true };
+            }
+            else
+            {
+                SetHold(("play-failed", "Deepchart's Play was not taken"));
+                return;
+            }
+        }
+
+        if (_chart.Last is { Playing: true }) SetHold(null);
+        else SetHold(HoldReason(bound, mustHold, fast));
+    }
+
+    /// <summary>Why the rule keeps Deepchart paused, worked out from what decided it. Only for the log and display.</summary>
+    (string Key, string Text) HoldReason(double? bound, bool mustHold, bool fast)
+    {
+        if (_speedChange is { HoldChart: true } change)
+        {
+            return change.WaitForOvertake
+                ? ("overtake", "slowing to x1: Deepdom plays on fast until it has passed Deepchart")
+                : ("speed", $"changing speed to x{change.Target}");
+        }
+        if (bound is not { } b)
+        {
+            var unknown = UnknownGap();
+            return (unknown.Key, $"{(fast ? "fast forward, " : "")}the gap is not known: {unknown.Text}");
+        }
+        if (fast)
+        {
+            return mustHold
+                ? ("fast-ahead", $"fast forward: Deepchart ~{b:0}s ahead, more than {FastBand / 2:0}s")
+                : ("fast-ahead", $"fast forward: Deepchart ~{b:+0;-0}s, resumes {FastBand / 2:0}s behind");
+        }
+        if (_dom.Last is not { Playing: true }) return ("dom-paused", "Deepdom is paused");
+
+        var domSource = DomSource();
+        var chartSource = ChartSource();
+        string detail = $"Deepchart at most {_chart.Clock.Bound:HH:mm:ss.f} ({chartSource.Text}), "
+                        + $"Deepdom at least {_dom.Clock.Bound:HH:mm:ss.f} ({domSource.Text})";
+        double resumeAt = _options.Margin + _options.Hysteresis;
+        // One key for both, or every normal hold would be logged twice
+        return ($"bound:{domSource.Key}:{chartSource.Key}",
+            $"{(mustHold ? "Deepdom has not certainly passed it" : "nearly passed")}: worst case {b:+0.0;-0.0}s, "
+            + $"resumes at {-resumeAt:0.0}s. {detail}");
+    }
+
+    /// <summary>Why AheadBound (and FastAhead) is null.</summary>
+    (string Key, string Text) UnknownGap() =>
+        _domChartStuck ? ("dom-stuck", "Deepdom's chart is not moving while its replay plays on (frozen, or scrolled back)")
+        : _domUnconfirmed ? ("dom-unconfirmed", "Deepdom's time changed (Set, reset, typed or went back) and counts from its next minute change")
+        : _chart.Clock.DisplayedMinute is null ? ("chart-minute", "Deepchart's time can not be read")
+        : _dom.Clock.DisplayedMinute is null ? ("dom-minute", "Deepdom's time can not be read")
+        : ("unknown", "not known why");
+
+    /// <summary>Where Deepdom's lower bound comes from, and why not from its axis.</summary>
+    (string Key, string Text) DomSource()
+    {
+        if (_dom.ToTheSecond) return ("axis", "from its time axis");
+        string why = _screen.Dom is not { } seen ? "its time axis is not readable (covered, hidden, minimized or too small?)"
+            : seen.FrameAt < _dom.ScreenFrom ? "waiting for an axis image from after its time changed"
+            : _domScreen.Why ?? "its axis gave no time";
+        return ($"minute({why})", $"minute only: {why}");
+    }
+
+    /// <summary>Where Deepchart's upper bound comes from.</summary>
+    (string Key, string Text) ChartSource()
+    {
+        string speed = _chartBoundSpeed > (_chart.Last?.Speed ?? 1) ? $", credited at x{_chartBoundSpeed}" : "";
+        if (!_chart.Clock.Anchored)
+        {
+            return _chart.ToTheSecond
+                ? ("minute-end", $"end of its minute: its countdown gave no time yet{speed}")
+                : ("minute-end-no-countdown", $"end of its minute: its countdown is not readable{speed}");
+        }
+        return _chart.ToTheSecond
+            ? ("countdown", $"from its countdown{speed}")
+            : ("extrapolated", $"extrapolated, its countdown is not readable{speed}");
+    }
+
+    /// <summary>
+    /// Records why Deepchart is held. A new reason is logged at once, the same reason again only once it lasts
+    /// LongHold seconds, so the normal short holds at x1 are logged once.
+    /// </summary>
+    void SetHold((string Key, string Text)? why)
+    {
+        double now = Now;
+        if (why is not { } w)
+        {
+            if (_longHoldTold && _holdSince is { } since) _log($"Deepchart plays again after {now - since:0}s held");
+            _hold = null;
+            _holdSince = null;
+            _longHoldTold = false;
+            return;
+        }
+
+        _hold = w;
+        _holdSince ??= now;
+        if (w.Key != _holdLogged)
+        {
+            _holdLogged = w.Key;
+            _log($"Holding Deepchart: {w.Text}");
+        }
+        else if (!_longHoldTold && now - _holdSince >= LongHold && w.Key != "dom-paused")
+        {
+            _longHoldTold = true;
+            _log($"Deepchart held for {now - _holdSince:0}s: {w.Text}");
         }
     }
 
@@ -1163,7 +1303,9 @@ sealed class SyncController : IDisposable
         FastForward ? FastAhead : null,
         FastBand,
         _domChartStuck,
-        _boostSpeedSet);
+        _boostSpeedSet,
+        _hold?.Text,
+        _dom.ToTheSecond ? null : DomSource().Text);
 
     static AppSnapshot Describe(Tracked t) => new(
         t.Label,

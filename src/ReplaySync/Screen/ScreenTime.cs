@@ -19,7 +19,7 @@
 ///   down fractions, so that is known to within a second per label, taken to the safe side (lower to bound, higher to
 ///   calibrate). A view taken while covered moves to the label which appears right of it in the same way.
 /// </summary>
-sealed class DeepdomScreenTime
+sealed class DeepdomScreenTime(Action<string>? note = null)
 {
     // Calibrate with an image from just after the minute change: a later label gives a smaller, safer offset
     const double CalibrateFrom = 0.4, CalibrateUntil = 3;
@@ -27,6 +27,7 @@ sealed class DeepdomScreenTime
     const int ViewTolerance = 3, SpacingTolerance = 6; // the spacing was seen from 65 to 69 px at one zoom
     const double ExpectedStepSlack = 0.2;
     const double Jitter = 1.5; // a restart moves further back than a redraw wobbles
+    const double MaxStepPixels = 8; // a label step was seen at 4 to 6 px
 
     readonly Queue<double> _steps = new();
     AxisReading? _view;
@@ -36,8 +37,14 @@ sealed class DeepdomScreenTime
     double _labelAt, _rolloverAt;
     bool _untrusted;
     bool _stopped; // seen not playing since the last label
+    bool _scrolledBack; // the label is left of the one known: ignored until it is back
 
     public bool Calibrated => _offset is not null;
+    /// <summary>
+    /// Why the last update gave no time, or null when it gave one. For the display and the log: without numbers, so
+    /// a change of it is a change of the reason. One-off events go to the note callback.
+    /// </summary>
+    public string? Why { get; private set; } = "no axis image yet";
     /// <summary>The last update saw the time move back: a restart at an earlier time, or a scrolled chart.</summary>
     public bool WentBack { get; private set; }
 
@@ -48,8 +55,9 @@ sealed class DeepdomScreenTime
         _label = _rolloverMinute = null;
         _labelHidden = 0;
         _offset = null;
-        _untrusted = _stopped = false;
+        _untrusted = _stopped = _scrolledBack = false;
         _steps.Clear();
+        Why = "its time jumped: calibrating at its next minute change";
     }
 
     /// <summary>The minute clock changed while playing: the replay was exactly at this minute at that time.</summary>
@@ -60,6 +68,7 @@ sealed class DeepdomScreenTime
         if (!_untrusted) return;
         _untrusted = false;
         _label = null;
+        note?.Invoke($"axis trusted again at the minute change {minute:HH:mm}");
     }
 
     /// <summary>Playback was seen stopped: only then can the time really go back within a minute.</summary>
@@ -94,11 +103,19 @@ sealed class DeepdomScreenTime
         // Compared with the view at calibration, so that many small zooms can not add up unnoticed
         else if (canCheckView && hidden == 0 && ViewChanged(_view!.Value, axis))
         {
+            var was = _view!.Value;
             _view = axis;
             _label = null;
+            bool lostCalibration = _rolloverMinute is not null;
             _rolloverMinute = null; // an image from before this can not calibrate the new view
             _steps.Clear();
             RestartFrom(knownReached, label);
+            note?.Invoke($"axis view changed (zoom, resize or move: label at {was.Center} px every {was.StepSeconds} s / {was.Spacing} px"
+                         + $" -> {axis.Center} px every {axis.StepSeconds} s / {axis.Spacing} px): "
+                         + (_offset is not null ? "goes on from the time known"
+                             : knownReached is null ? "no time known to go on from, seconds from the next minute change"
+                             : "the time known is too far back, seconds from the next minute change")
+                         + (lostCalibration ? " (the calibration at the minute change just seen is lost)" : ""));
         }
 
         if (_label is { } previous)
@@ -108,7 +125,17 @@ sealed class DeepdomScreenTime
             double slack = hidden == _labelHidden ? 0 : hidden + _labelHidden;
             if (moved + slack < 0)
             {
-                if (!_stopped || moved + slack >= -Jitter) return null; // scrolled back: what is known stays, for when it returns
+                if (!_stopped || moved + slack >= -Jitter)
+                {
+                    // Scrolled back: what is known stays, for when it returns
+                    if (!_scrolledBack)
+                        note?.Invoke($"axis label went back {-(moved + slack):0.0} s while playing (chart scrolled back, or redrawn): ignored until it is back");
+                    _scrolledBack = true;
+                    Why = "its axis label went back while playing (chart scrolled back?): ignored until it is back";
+                    return null;
+                }
+                note?.Invoke($"axis went back {-(moved + slack):0.0} s after a stop: a restart at an earlier time, seconds from the next minute change");
+                Why = "its chart went back in time: calibrating at its next minute change";
                 WentBack = true;
                 _offset = null;
                 _rolloverMinute = null;
@@ -119,57 +146,104 @@ sealed class DeepdomScreenTime
                 return null;
             }
             moved -= slack;
+            if (_scrolledBack) note?.Invoke("axis label is back");
+            _scrolledBack = false;
 
             // How far the label can move by itself: what was played, and one step of it
             double possible = passed * speed * 1.2 + Math.Max(Step, 2 * SecondsPerPixel(axis));
             if (moved > possible + JumpAllowance)
             {
+                note?.Invoke($"axis label jumped {moved:0.0} s in {passed:0.0} s (at most {possible:0.0} s can be played; chart dragged?):"
+                             + " ignored until the next minute change");
                 _untrusted = true;
                 _offset = null;
                 _rolloverMinute = null;
                 _steps.Clear();
+                LearnStep(moved, passed, slack, axis);
             }
             else if (moved > possible + ExpectedStepSlack)
             {
                 // A little too far: a zoom or move too small to show in the view. Restart from what is known
+                bool lostCalibration = _rolloverMinute is not null;
                 _rolloverMinute = null;
                 RestartFrom(knownReached, label);
+                LearnStep(moved, passed, slack, axis);
+                note?.Invoke($"axis label moved {moved:0.0} s in {passed:0.0} s, a little more than can be played ({possible:0.0} s; small zoom or move?): "
+                             + (_offset is not null ? "goes on from the time known" : "seconds from the next minute change")
+                             + (lostCalibration ? " (the calibration at the minute change just seen is lost)" : ""));
             }
             else if (moved > 0)
             {
                 _stopped = false;
-                if (passed < 1.5 && slack == 0)
-                {
-                    _steps.Enqueue(moved);
-                    if (_steps.Count > 10) _steps.Dequeue();
-                }
+                LearnStep(moved, passed, slack, axis, tooFar: false);
             }
         }
         _labelAt = frameAt;
         _label = label;
         _labelHidden = hidden;
-        if (_untrusted) return null;
+        if (_untrusted)
+        {
+            Why = "its axis label jumped (chart dragged?): ignored until its next minute change";
+            return null;
+        }
 
         if (_rolloverMinute is { } exact && frameAt >= _rolloverAt + CalibrateFrom)
         {
+            string then = _offset is null ? ", seconds from the next minute change" : ", goes on with the calibration before";
             if (frameAt <= _rolloverAt + CalibrateUntil)
             {
                 double offset = (exact - label).TotalSeconds - hidden; // the latest the view's label can be
                 if (offset is >= -CalibrateUntil and <= MaxOffset) _offset = offset;
+                else note?.Invoke($"calibration at {exact:HH:mm} failed: label {label:HH:mm:ss} gives an offset of {offset:0.0} s"
+                                  + $" (allowed {-CalibrateUntil:0} to {MaxOffset:0}){then}");
+            }
+            else
+            {
+                note?.Invoke($"calibration at {exact:HH:mm} missed: the first axis image came {frameAt - _rolloverAt:0.0} s after the"
+                             + $" minute change (at most {CalibrateUntil:0} s){then}");
             }
             _rolloverMinute = null;
         }
 
-        if (!canCheckView || _offset is not { } known) return null;
+        if (!canCheckView)
+        {
+            Why = "only one label of its axis is readable, so a zoom can not be told";
+            return null;
+        }
+        if (_offset is not { } known)
+        {
+            Why = _rolloverMinute is not null ? "calibrating at the minute change just seen"
+                : "its axis is read, but not calibrated: waiting for its next minute change";
+            return null;
+        }
         var bound = label.AddSeconds(known - Step - hidden); // the earliest the view's label can be
 
         // It can not be past the minute which Deepdom shows
-        if (bound >= minute.AddSeconds(62)) return null;
+        if (bound >= minute.AddSeconds(62))
+        {
+            Why = "its axis is more than a minute past its box: ignored";
+            return null;
+        }
+        Why = null;
         return bound < minute ? minute : bound;
     }
 
     // Zoomed far out the label advances in steps of several seconds
     double Step => _steps.Count == 0 ? 1 : Math.Max(1, _steps.Max());
+
+    /// <summary>
+    /// Records one move of the label as its step. Also a move taken for a zoom or a jump: the label moves in steps of
+    /// 2 s at 28 to 34 s between labels and of 6 s at 126 s (2026-12-02), and while Step was 1 every such move was
+    /// taken for a zoom, so Deepdom's time stood still until each minute change. Safe: a larger step only lowers the
+    /// bound (label + offset - Step). A move which was too far counts only up to a few pixels' worth, so a drag does not.
+    /// </summary>
+    void LearnStep(double moved, double passed, double slack, AxisReading axis, bool tooFar = true)
+    {
+        if (passed >= 1.5 || slack != 0 || (tooFar && moved > MaxStepPixels * SecondsPerPixel(axis))) return;
+        if (moved > Step) note?.Invoke($"axis label steps {moved:0.#} s at a time (the bound counts that much less)");
+        _steps.Enqueue(moved);
+        if (_steps.Count > 10) _steps.Dequeue();
+    }
 
     // Safe at any value: the replay was at least at knownReached when this label was seen. One at or below 0 still
     // moves on with the label, where none would wait for the next minute change

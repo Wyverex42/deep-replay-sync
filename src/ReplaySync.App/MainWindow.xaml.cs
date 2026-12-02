@@ -68,8 +68,11 @@ public partial class MainWindow : Window
             ? new(Level.Danger, "Not updating", "A window is not answering. Pause Deepchart by hand if in doubt.")
             : Banner.For(s));
         ShowGap(s, live: !stale && !working && !s.ChartReset);
-        ShowApp(s.Dom, DomTime, DomState, s.DomSecondsWaiting);
-        ShowApp(s.Chart, ChartTime, ChartState, false);
+        string? hold = s.HoldReason is { } why && !stale && !_runner.CleanStarting ? $"Held: {why}" : null;
+        HoldText.Text = hold ?? " ";
+        HoldText.ToolTip = hold;
+        ShowApp(s.Dom, DomTime, DomState, s.DomMinuteOnly);
+        ShowApp(s.Chart, ChartTime, ChartState, null);
         if (s.ChartReset && !_runner.CleanStarting)
         {
             ChartTime.Text = None;
@@ -150,7 +153,7 @@ public partial class MainWindow : Window
         };
     }
 
-    void ShowApp(AppSnapshot app, System.Windows.Controls.TextBlock time, System.Windows.Controls.TextBlock state, bool secondsWaiting)
+    void ShowApp(AppSnapshot app, System.Windows.Controls.TextBlock time, System.Windows.Controls.TextBlock state, string? minuteOnly)
     {
         if (_runner.CleanStarting)
         {
@@ -163,12 +166,13 @@ public partial class MainWindow : Window
             : app.Anchored ? $"~{app.Estimate:HH:mm:ss}"
             : $"{minute:HH:mm}:??";
         time.Foreground = Brush(app.Connected && app.Responding ? "Text" : "Muted");
+        state.ToolTip = minuteOnly;
 
         state.Text = !app.Connected ? "Replay Manage window not found"
             : !app.Responding ? "Not responding"
             : app.Reading is not { } r ? "Connected"
             : r.Minute is null ? $"Can not read the date \"{r.Text}\""
-            : $"{(r.Playing ? "Playing" : "Paused")}, x{r.Speed}, rate {app.Rate:0.00} {(app.RateMeasured ? "measured" : "assumed")}, {(app.ToTheSecond ? "reading seconds" : secondsWaiting ? "seconds from the next minute" : "minute clock only")}";
+            : $"{(r.Playing ? "Playing" : "Paused")}, x{r.Speed}, rate {app.Rate:0.00} {(app.RateMeasured ? "measured" : "assumed")}, {(app.ToTheSecond ? "reading seconds" : minuteOnly ?? "minute clock only")}";
     }
 
     void ShowStats(SyncSnapshot s)

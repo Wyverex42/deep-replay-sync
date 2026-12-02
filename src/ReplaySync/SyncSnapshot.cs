@@ -18,6 +18,8 @@ sealed record AppSnapshot(
 /// FastForward: both play faster than x1 and Deepchart is kept within FastBand / 2 of Deepdom (FastAhead), not behind.
 /// ChartBoost: Deepchart plays at x2 to x16, by the gap (or is being set back to x1), to catch up with Deepdom at x1.
 /// DomSecondsWaiting: Deepdom's axis is read, but its seconds count only from its next minute change.
+/// HoldReason: why the sync keeps Deepchart paused now, null while it plays or the sync is off.
+/// DomMinuteOnly: why Deepdom's time comes from its minute display only, null while its axis gives the seconds.
 /// </summary>
 sealed record SyncSnapshot(
     AppSnapshot Chart,
@@ -40,4 +42,6 @@ sealed record SyncSnapshot(
     double? FastAhead,
     double FastBand,
     bool DomChartStuck,
-    bool ChartBoost);
+    bool ChartBoost,
+    string? HoldReason,
+    string? DomMinuteOnly);

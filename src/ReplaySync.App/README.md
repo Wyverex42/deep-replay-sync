@@ -35,7 +35,21 @@ The app reads the seconds from the two chart windows:
 - **Deepchart**: the bar countdown at the bottom right. Use bars of one minute or more.
 
 The windows can be covered but not minimized. Without the seconds Deepchart is held until each minute change: safe,
-but up to a minute or so behind. Each app's line says "reading seconds" or "minute clock only".
+but up to a minute or so behind. Each app's line says "reading seconds", or for Deepdom why not (hover for all of it).
+
+## Why Deepchart is held
+
+"Held: ..." under the gap says why the sync keeps Deepchart paused right now, with both bounds and where each comes
+from (Deepdom: its axis or its minute only, and why; Deepchart: its countdown, extrapolated or the end of its
+minute). The log gets:
+
+- `Holding Deepchart: ...` whenever the reason changes (the normal short holds at x1 share one reason, so they are
+  logged once),
+- `Deepchart held for 10s: ...` when one hold lasts that long, and `Deepchart plays again after ...s held` after it,
+- `Deepdom axis ...` / `Deepdom calibration ...` for every event which costs Deepdom's seconds until its next minute
+  change: a zoom or move of its chart, a label jump, a calibration missed at a minute change.
+
+The log is also written to `%LOCALAPPDATA%\DeepReplaySync\logs\<date>.log` (kept 14 days).
 
 ## The banner
 
@@ -56,6 +70,7 @@ The large number is the best guess of the gap. "Worst case" below it is what the
 | `Banner.cs` | Which state is shown, from a snapshot. |
 | `MainWindow.xaml(.cs)` | The window. Never calls UI Automation itself. |
 | `Settings.cs` | The saved settings and their valid ranges. |
+| `LogFile.cs` | The log as a file per day. |
 | `Theme.xaml` | Colours and control styles. |
 | `app.ico` | The icon of the exe, the window and the taskbar. |
 
