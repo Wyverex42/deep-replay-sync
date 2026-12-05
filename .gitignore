@@ -3,3 +3,4 @@ obj/
 .vs/
 *.user
 probe-output/
+artifacts/

@@ -1,0 +1,40 @@
+# Pushing a tag v<major>.<minor>.<patch> builds the release zip and creates a draft GitHub release with it.
+# Check the draft's notes on GitHub, then publish it.
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build the zip
+        shell: pwsh
+        run: ./scripts/release.ps1 -Version $env:GITHUB_REF_NAME.TrimStart('v')
+
+      - name: Create the draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          $notes = @'
+          ## Install
+
+          1. Install the [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) if you don't have it yet. Windows also offers it when you start the app without it.
+          2. Unzip `DeepReplaySync-VERSION.zip` anywhere and run `DeepReplaySync.exe`.
+
+          See the [README](https://github.com/${{ github.repository }}#readme) for how to use it.
+          '@.Replace('VERSION', $version)
+          gh release create $env:GITHUB_REF_NAME "artifacts/DeepReplaySync-$version.zip" --draft --title "Deep Replay Sync $version" --notes $notes --generate-notes

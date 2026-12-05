@@ -101,6 +101,25 @@ press. `dotnet run` in `src/ReplaySync` without `--auto` and the probe press not
 Useful for measurements: `--trace` logs every change of the date boxes, play states, speeds and screen clocks, and
 `--plan "0:play,30:x40,90:x1,300:pause,305:quit"` runs timed commands so a run can be repeated.
 
+## Making a release
+
+A release is one zip with `DeepReplaySync.exe` (a single file which uses the installed .NET 10 Desktop Runtime,
+x64), `README.md` and `LICENSE`.
+
+1. Push a tag `v<major>.<minor>.<patch>` on the commit to release:
+
+   ```bash
+   git tag v1.0.0
+   git push origin v1.0.0
+   ```
+
+2. The [Release workflow](.github/workflows/release.yml) builds the zip and creates a **draft** release with it, with
+   install notes and the changes since the last release.
+3. On GitHub, under Releases, check the draft and publish it.
+
+To build the same zip locally: `./scripts/release.ps1 -Version 1.0.0` (PowerShell). It lands in `artifacts/`. The
+build settings are in [src/ReplaySync.App/Properties/PublishProfiles/Release.pubxml](src/ReplaySync.App/Properties/PublishProfiles/Release.pubxml).
+
 ## Pull requests
 
 - Keep each pull request to one change, and say in the description how you tested it.

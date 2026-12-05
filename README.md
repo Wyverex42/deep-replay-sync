@@ -8,6 +8,8 @@ Deepdom usually plays slower than its speed setting, so after a few minutes Deep
 reached yet. Deep Replay Sync watches both replays and keeps pausing and resuming Deepchart so that it always stays
 just behind Deepdom.
 
+<img src="assets/screenshot.png" alt="Screenshot" style="max-width: 75%;">
+
 > Deep Replay Sync is an independent project. It is not made, endorsed or supported by Volumetrica Trading. It
 > controls the replay windows of their apps from the outside, and a future version of Deepchart or Deepdom can break
 > it. Use it at your own risk.
@@ -47,20 +49,22 @@ It **never takes the keyboard focus**, so you can keep typing and clicking in ot
 
 - Windows 10 version 2004 or later, or Windows 11.
 - Deepchart and Deepdom installed, each with a replay you can open.
-- To build the app: the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (see
+- The [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) (see
   [Installation](#installation)).
 
 ## Installation
 
-There is no installer yet. Build the app once with the .NET 10 SDK:
+1. Install the [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0) if you don't
+   have it yet. If it's missing, Windows offers the download when you start the app.
+2. Download `DeepReplaySync-<version>.zip` from the
+   [latest release](https://github.com/Wyverex42/deep-replay-sync/releases/latest).
+3. Unzip it anywhere and run `DeepReplaySync.exe`. It is a single file: you can move it anywhere and pin it to the
+   taskbar.
 
-```bash
-git clone https://github.com/Wyverex42/deep-replay-sync.git
-cd deep-replay-sync
-dotnet publish src/ReplaySync.App -c Release -o publish
-```
+Windows may warn that the app is from an unknown publisher, because it isn't code-signed. Choose **More info** →
+**Run anyway**.
 
-Then run `publish\DeepReplaySync.exe`. You can copy the `publish` folder anywhere and pin the exe to the taskbar.
+To build it yourself instead, see [CONTRIBUTING.md](CONTRIBUTING.md#making-a-release).
 
 If you run Deepchart or Deepdom **as administrator**, you must run Deep Replay Sync as administrator too. Otherwise
 Windows doesn't let it see their windows.
